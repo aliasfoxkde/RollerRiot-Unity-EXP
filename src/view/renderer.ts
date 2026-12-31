@@ -152,20 +152,61 @@ export class Renderer {
     ctx.fillStyle = gradient;
     ctx.fillRect(x, y, w, h);
 
-    // Center line
+    // Floor texture (subtle grid pattern)
+    ctx.strokeStyle = '#2a2a32';
+    ctx.lineWidth = 1;
+    ctx.globalAlpha = 0.15;
+    const gridSize = 2 * this.scale; // 2m grid
+    for (let gx = x; gx < x + w; gx += gridSize) {
+      ctx.beginPath();
+      ctx.moveTo(gx, y);
+      ctx.lineTo(gx, y + h);
+      ctx.stroke();
+    }
+    for (let gy = y; gy < y + h; gy += gridSize) {
+      ctx.beginPath();
+      ctx.moveTo(x, gy);
+      ctx.lineTo(x + w, gy);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // Center line (thicker, more visible)
     ctx.strokeStyle = PALETTE.chalk;
-    ctx.lineWidth = 2;
-    ctx.globalAlpha = 0.3;
+    ctx.lineWidth = 3;
+    ctx.globalAlpha = 0.4;
     ctx.beginPath();
     ctx.moveTo(offsetX - arena.halfWidth * this.scale, offsetY);
     ctx.lineTo(offsetX + arena.halfWidth * this.scale, offsetY);
     ctx.stroke();
     ctx.globalAlpha = 1;
 
-    // Center circle
+    // Center circle (double ring)
+    ctx.lineWidth = 2;
+    ctx.globalAlpha = 0.5;
     ctx.beginPath();
     ctx.arc(offsetX, offsetY, 3 * this.scale, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(offsetX, offsetY, 2.8 * this.scale, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // Penalty lines (at 1/3 and 2/3 of arena height)
+    ctx.strokeStyle = PALETTE.chalk;
+    ctx.lineWidth = 2;
+    ctx.globalAlpha = 0.25;
+    const penaltyY1 = offsetY - arena.halfHeight * this.scale * 0.33;
+    const penaltyY2 = offsetY + arena.halfHeight * this.scale * 0.33;
+    ctx.beginPath();
+    ctx.moveTo(x, penaltyY1);
+    ctx.lineTo(x + w, penaltyY1);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x, penaltyY2);
+    ctx.lineTo(x + w, penaltyY2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
   }
 
   private drawZone(zone: { x: number; y: number }, color: string, offsetX: number, offsetY: number): void {
@@ -279,25 +320,56 @@ export class Renderer {
     const y = offsetY - skater.pos.y * this.scale;
     const radius = 0.5 * this.scale;
 
-    // Shadow
+    // Shadow (elongated, directional)
     ctx.fillStyle = '#000000';
-    ctx.globalAlpha = 0.2;
+    ctx.globalAlpha = 0.25;
     ctx.beginPath();
-    ctx.ellipse(x, y + radius * 0.3, radius * 0.8, radius * 0.4, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y + radius * 0.4, radius * 0.9, radius * 0.35, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.globalAlpha = 1;
 
-    // Body with team color
+    // Body with team color and gradient
     const bodyColor = skater.team === 0 ? PALETTE.riotPink : PALETTE.blitzLime;
-    ctx.fillStyle = bodyColor;
+    const bodyGradient = ctx.createRadialGradient(x - radius * 0.3, y - radius * 0.3, 0, x, y, radius);
+    bodyGradient.addColorStop(0, bodyColor);
+    bodyGradient.addColorStop(1, skater.team === 0 ? '#cc1a6e' : '#8fc41a');
+    ctx.fillStyle = bodyGradient;
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fill();
 
-    // Cel-shade outline (thick)
+    // Cel-shade outline (thick, dark)
     ctx.strokeStyle = PALETTE.ink;
     ctx.lineWidth = 3;
     ctx.stroke();
+
+    // Jersey number (role-based)
+    const roleNumbers: Record<string, number> = {
+      'jammer': 7,
+      'enforcer': 44,
+      'playmaker': 10,
+      'blocker': 21,
+      'flex': 88,
+    };
+    const number = roleNumbers[skater.role] || 0;
+    ctx.fillStyle = PALETTE.chalk;
+    ctx.font = `bold ${radius * 0.8}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(number.toString(), x, y);
+
+    // Heading indicator (small triangle)
+    const headingLen = radius * 0.6;
+    const hx = x + Math.cos(skater.heading) * headingLen;
+    const hy = y - Math.sin(skater.heading) * headingLen;
+    ctx.strokeStyle = PALETTE.chalk;
+    ctx.lineWidth = 2;
+    ctx.globalAlpha = 0.6;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(hx, hy);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
 
     // Team indicator (helmet stripe for Riot, star for Blitz)
     this.drawTeamIndicator(skater, x, y, radius);
