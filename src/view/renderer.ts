@@ -261,18 +261,33 @@ export class Renderer {
     const x = offsetX + ball.pos.x * this.scale;
     const y = offsetY - ball.pos.y * this.scale;
     const radius = 0.25 * this.scale;
+    const speed = length(ball.vel);
 
-    // Ball glow
-    const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius * 2);
+    // Ball glow (pulsing with speed)
+    const pulse = 1 + Math.sin(Date.now() * 0.005) * 0.1;
+    const glowRadius = radius * (2 + speed * 0.05) * pulse;
+    const gradient = ctx.createRadialGradient(x, y, 0, x, y, glowRadius);
     gradient.addColorStop(0, PALETTE.ball);
+    gradient.addColorStop(0.5, PALETTE.ball + '80');
     gradient.addColorStop(1, PALETTE.ball + '00');
     ctx.fillStyle = gradient;
     ctx.beginPath();
-    ctx.arc(x, y, radius * 2, 0, Math.PI * 2);
+    ctx.arc(x, y, glowRadius, 0, Math.PI * 2);
     ctx.fill();
 
-    // Ball body
-    ctx.fillStyle = PALETTE.ball;
+    // Ball shadow
+    ctx.fillStyle = '#000000';
+    ctx.globalAlpha = 0.3;
+    ctx.beginPath();
+    ctx.ellipse(x, y + radius * 0.5, radius * 0.8, radius * 0.3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Ball body with gradient
+    const bodyGradient = ctx.createRadialGradient(x - radius * 0.3, y - radius * 0.3, 0, x, y, radius);
+    bodyGradient.addColorStop(0, '#5ae8ff');
+    bodyGradient.addColorStop(1, PALETTE.ball);
+    ctx.fillStyle = bodyGradient;
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fill();
@@ -282,13 +297,31 @@ export class Renderer {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Ball highlight
+    // Ball highlight (specular)
     ctx.fillStyle = '#ffffff';
-    ctx.globalAlpha = 0.6;
+    ctx.globalAlpha = 0.7;
     ctx.beginPath();
-    ctx.arc(x - radius * 0.3, y - radius * 0.3, radius * 0.3, 0, Math.PI * 2);
+    ctx.arc(x - radius * 0.35, y - radius * 0.35, radius * 0.25, 0, Math.PI * 2);
     ctx.fill();
     ctx.globalAlpha = 1;
+
+    // Speed lines (when moving fast)
+    if (speed > 3) {
+      const dir = { x: ball.vel.x / speed, y: ball.vel.y / speed };
+      ctx.strokeStyle = PALETTE.ball;
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = Math.min(0.5, speed * 0.05);
+      for (let i = 0; i < 3; i++) {
+        const offset = (i - 1) * radius * 0.4;
+        const perpX = -dir.y * offset;
+        const perpY = dir.x * offset;
+        ctx.beginPath();
+        ctx.moveTo(x + perpX - dir.x * radius * 2, y + perpY - dir.y * radius * 2);
+        ctx.lineTo(x + perpX - dir.x * radius * 4, y + perpY - dir.y * radius * 4);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
   }
 
   private drawBallTrail(ball: BallState, offsetX: number, offsetY: number): void {
@@ -478,29 +511,68 @@ export class Renderer {
     const { ctx, canvas } = this;
     const { score, clock, phase } = match;
 
-    // Score plate (top center)
-    const plateWidth = 200;
-    const plateHeight = 60;
+    // Score plate (top center) with gradient background
+    const plateWidth = 220;
+    const plateHeight = 70;
     const plateX = canvas.width / 2 - plateWidth / 2;
     const plateY = 10;
 
-    ctx.fillStyle = PALETTE.ink;
-    ctx.globalAlpha = 0.85;
+    // Plate background with gradient
+    const plateGradient = ctx.createLinearGradient(plateX, plateY, plateX, plateY + plateHeight);
+    plateGradient.addColorStop(0, '#1a1a2e');
+    plateGradient.addColorStop(1, '#0f0f1a');
+    ctx.fillStyle = plateGradient;
+    ctx.globalAlpha = 0.9;
     ctx.fillRect(plateX, plateY, plateWidth, plateHeight);
     ctx.globalAlpha = 1;
 
-    // Score
-    ctx.fillStyle = PALETTE.chalk;
-    ctx.font = 'bold 28px monospace';
+    // Plate border
+    ctx.strokeStyle = PALETTE.chalk;
+    ctx.lineWidth = 2;
+    ctx.globalAlpha = 0.3;
+    ctx.strokeRect(plateX, plateY, plateWidth, plateHeight);
+    ctx.globalAlpha = 1;
+
+    // Team color bars on sides
+    ctx.fillStyle = PALETTE.riotPink;
+    ctx.fillRect(plateX, plateY, 4, plateHeight);
+    ctx.fillStyle = PALETTE.blitzLime;
+    ctx.fillRect(plateX + plateWidth - 4, plateY, 4, plateHeight);
+
+    // Score with team colors
+    ctx.font = 'bold 32px monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`${score[0]} - ${score[1]}`, canvas.width / 2, plateY + 25);
+    
+    // Riot score (left, pink)
+    ctx.fillStyle = PALETTE.riotPink;
+    ctx.fillText(score[0].toString(), canvas.width / 2 - 35, plateY + 28);
+    
+    // Dash (center, white)
+    ctx.fillStyle = PALETTE.chalk;
+    ctx.fillText('-', canvas.width / 2, plateY + 28);
+    
+    // Blitz score (right, lime)
+    ctx.fillStyle = PALETTE.blitzLime;
+    ctx.fillText(score[1].toString(), canvas.width / 2 + 35, plateY + 28);
 
-    // Clock
-    ctx.font = '18px monospace';
+    // Clock with background
     const minutes = Math.floor(clock / 60);
     const seconds = Math.floor(clock % 60);
-    ctx.fillText(`${minutes}:${seconds.toString().padStart(2, '0')}`, canvas.width / 2, plateY + 48);
+    const clockText = `${minutes}:${seconds.toString().padStart(2, '0')}`;
+    
+    ctx.font = 'bold 20px monospace';
+    const clockWidth = ctx.measureText(clockText).width + 20;
+    const clockX = canvas.width / 2 - clockWidth / 2;
+    const clockY = plateY + 48;
+    
+    ctx.fillStyle = '#000000';
+    ctx.globalAlpha = 0.5;
+    ctx.fillRect(clockX, clockY - 12, clockWidth, 24);
+    ctx.globalAlpha = 1;
+    
+    ctx.fillStyle = clock < 30 ? '#ff4444' : PALETTE.chalk;
+    ctx.fillText(clockText, canvas.width / 2, clockY);
 
     // Hold bar (right side, only when holding)
     if (state.hold.team !== null && state.hold.timer > 0) {
