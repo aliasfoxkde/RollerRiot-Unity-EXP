@@ -20,20 +20,29 @@ export class Renderer {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D context not available');
     this.ctx = ctx;
-    this.scale = 10; // pixels per meter
+    // Scale so arena fills ~90% of the smaller dimension
+    // Arena is 30m wide x 50m tall. For 16:9 canvas, height is the constraint.
+    this.scale = (canvas.height * 0.9) / 50; // ~12.96 px/m for 720p
     this.camera = camera;
   }
 
+  /** Update the render scale (pixels per meter). */
+  setScale(scale: number): void {
+    this.scale = scale;
+  }
+
   render(state: MatchEngineState, _events: GameEvent[], dt: number): void {
-    const { ctx, canvas } = this;
+    const { canvas } = this;
     const { skaters, ball, match, arena } = state;
 
     // Update particles
     this.updateParticles(dt);
 
-    // Clear with sky color
-    ctx.fillStyle = PALETTE.sky;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    // Tell camera the visible area in meters so it can clamp to arena
+    this.camera.setViewSize(canvas.width / this.scale, canvas.height / this.scale);
+
+    // Clear with stadium background
+    this.drawStadiumBackground(canvas.width, canvas.height);
 
     // Camera transform
     const camPos = this.camera.getPosition();
@@ -69,6 +78,61 @@ export class Renderer {
 
     // Draw HUD (screen space, no camera transform)
     this.drawHUD(match, state);
+  }
+
+  private drawStadiumBackground(width: number, height: number): void {
+    const { ctx } = this;
+
+    // Dark gradient background (stadium interior)
+    const gradient = ctx.createLinearGradient(0, 0, 0, height);
+    gradient.addColorStop(0, '#1a1a2e');
+    gradient.addColorStop(0.5, '#16213e');
+    gradient.addColorStop(1, '#0f0f1a');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, width, height);
+
+    // Crowd silhouettes (top and bottom)
+    ctx.fillStyle = '#0a0a12';
+    const crowdHeight = height * 0.15;
+
+    // Top crowd
+    for (let i = 0; i < 40; i++) {
+      const x = (i / 40) * width;
+      const y = crowdHeight * 0.3 + Math.sin(i * 0.5) * 5;
+      const r = 8 + Math.sin(i * 0.7) * 3;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Bottom crowd
+    for (let i = 0; i < 40; i++) {
+      const x = (i / 40) * width;
+      const y = height - crowdHeight * 0.3 + Math.sin(i * 0.6) * 5;
+      const r = 8 + Math.sin(i * 0.8) * 3;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Stadium lights (subtle glow spots)
+    ctx.globalAlpha = 0.1;
+    const lightPositions = [
+      { x: width * 0.2, y: height * 0.1 },
+      { x: width * 0.8, y: height * 0.1 },
+      { x: width * 0.2, y: height * 0.9 },
+      { x: width * 0.8, y: height * 0.9 },
+    ];
+    for (const light of lightPositions) {
+      const lightGradient = ctx.createRadialGradient(light.x, light.y, 0, light.x, light.y, 100);
+      lightGradient.addColorStop(0, '#ffffff');
+      lightGradient.addColorStop(1, '#ffffff00');
+      ctx.fillStyle = lightGradient;
+      ctx.beginPath();
+      ctx.arc(light.x, light.y, 100, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
   }
 
   private drawArenaFloor(arena: MatchEngineState['arena'], offsetX: number, offsetY: number): void {

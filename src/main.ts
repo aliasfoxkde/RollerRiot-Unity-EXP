@@ -41,7 +41,7 @@ function main(): void {
     renderer = new Renderer(canvas, camera);
   }
 
-  // Handle window resize
+  // Handle window resize — fill window, keep 16:9 internal resolution
   function resizeCanvas(): void {
     const aspect = 16 / 9;
     const windowAspect = window.innerWidth / window.innerHeight;
@@ -52,6 +52,10 @@ function main(): void {
     } else {
       canvas.style.width = '100vw';
       canvas.style.height = `${window.innerWidth / aspect}px`;
+    }
+    // Recalculate renderer scale for new canvas size
+    if (renderer) {
+      renderer.setScale((canvas.height * 0.85) / 50);
     }
   }
 
@@ -144,16 +148,6 @@ function main(): void {
     const deltaTime = currentTime - lastTime;
     lastTime = currentTime;
 
-    // Handle input for game state
-    if (gamePhase === 'start') {
-      if (input.isJustPressed(' ') || input.isJustPressed('enter')) {
-        startGame();
-      }
-      renderer?.render(engine.getState(), [], deltaTime / 1000);
-      requestAnimationFrame(gameLoop);
-      return;
-    }
-
     if (gamePhase === 'paused') {
       if (input.isJustPressed(' ') || input.isJustPressed('enter')) {
         resumeGame();
@@ -220,30 +214,55 @@ function main(): void {
 
   // Draw start screen
   function drawStartScreen(): void {
-    if (!renderer) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
     ctx.fillStyle = '#101116';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+    // Title with glow
+    ctx.shadowColor = '#FF2E91';
+    ctx.shadowBlur = 20;
     ctx.fillStyle = '#FF2E91';
-    ctx.font = 'bold 64px monospace';
+    ctx.font = 'bold 72px monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('ROLLER RIOT', canvas.width / 2, canvas.height / 2 - 60);
+    ctx.fillText('ROLLER RIOT', canvas.width / 2, canvas.height / 2 - 80);
+    ctx.shadowBlur = 0;
 
+    // Subtitle
+    ctx.fillStyle = '#B7F52B';
+    ctx.font = 'bold 24px monospace';
+    ctx.fillText('5v5 ARENA ROLLER DERBY', canvas.width / 2, canvas.height / 2 - 20);
+
+    // Start prompt (pulsing)
+    const pulse = Math.sin(Date.now() * 0.005) * 0.3 + 0.7;
+    ctx.globalAlpha = pulse;
     ctx.fillStyle = '#F4F0E8';
-    ctx.font = '24px monospace';
-    ctx.fillText('Press SPACE to start', canvas.width / 2, canvas.height / 2 + 20);
+    ctx.font = 'bold 28px monospace';
+    ctx.fillText('PRESS SPACE TO START', canvas.width / 2, canvas.height / 2 + 40);
+    ctx.globalAlpha = 1;
 
+    // Controls
+    ctx.fillStyle = '#888';
     ctx.font = '16px monospace';
-    ctx.fillText('WASD/Arrows: Move | Space: Push | Shift: Evade', canvas.width / 2, canvas.height / 2 + 80);
-    ctx.fillText('E: Pass | Q: Boost | Ctrl: Brake | Esc: Pause', canvas.width / 2, canvas.height / 2 + 110);
+    ctx.fillText('WASD/Arrows: Move | Space: Push | Shift: Evade', canvas.width / 2, canvas.height / 2 + 100);
+    ctx.fillText('E: Pass | Q: Boost | Ctrl: Brake | Esc: Pause', canvas.width / 2, canvas.height / 2 + 125);
   }
 
-  drawStartScreen();
-  requestAnimationFrame(gameLoop);
+  // Start screen loop (separate from game loop)
+  function startScreenLoop(): void {
+    if (gamePhase !== 'start') return;
+    drawStartScreen();
+    if (input.isJustPressed(' ') || input.isJustPressed('enter')) {
+      startGame();
+      requestAnimationFrame(gameLoop);
+      return;
+    }
+    requestAnimationFrame(startScreenLoop);
+  }
+
+  startScreenLoop();
 }
 
 // Start when DOM is ready
