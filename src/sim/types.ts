@@ -57,9 +57,11 @@ export type GameEvent =
   | { type: 'pickup'; id: number }
   | { type: 'pass'; id: number; target: number }
   | { type: 'push'; id: number; victim: number }
+  | { type: 'guardBreak'; id: number }
+  | { type: 'ballLoose'; id: number }
   | { type: 'goal'; team: Team }
   | { type: 'overtime' }
-  | { type: 'finished' };
+  | { type: 'finished' }
 
 export interface SimConfig {
   arenaWidth: number;

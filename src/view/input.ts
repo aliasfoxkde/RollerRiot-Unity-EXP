@@ -3,11 +3,16 @@ import { vec2 } from '../sim/math';
 
 export class InputHandler {
   private keys: Set<string> = new Set();
+  private justPressed: Set<string> = new Set();
   private gamepadIndex: number | null = null;
 
   constructor() {
     window.addEventListener('keydown', (e) => {
-      this.keys.add(e.key.toLowerCase());
+      const key = e.key.toLowerCase();
+      if (!this.keys.has(key)) {
+        this.justPressed.add(key);
+      }
+      this.keys.add(key);
       e.preventDefault();
     });
 
@@ -24,6 +29,13 @@ export class InputHandler {
         this.gamepadIndex = null;
       }
     });
+  }
+
+  /** Check if a key was just pressed this frame (not held). */
+  isJustPressed(key: string): boolean {
+    const pressed = this.justPressed.has(key.toLowerCase());
+    this.justPressed.delete(key.toLowerCase());
+    return pressed;
   }
 
   getCommand(): PlayerCommand {

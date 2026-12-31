@@ -1,143 +1,280 @@
 import type { MatchEngineState } from '../sim/engine';
-import type { SkaterState, BallState, GameEvent } from '../sim/types';
+import type { SkaterState, BallState, GameEvent, MatchState } from '../sim/types';
 import { PALETTE } from '../sim/config';
+import type { Camera } from './camera';
+import { length } from '../sim/math';
 
-
+/**
+ * Canvas 2D renderer with cel-shaded comic-book style.
+ * Draws arena, skaters, ball, effects, and full HUD.
+ */
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
   private canvas: HTMLCanvasElement;
   private scale: number;
+  private camera: Camera;
+  private particles: Particle[] = [];
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, camera: Camera) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D context not available');
     this.ctx = ctx;
     this.scale = 10; // pixels per meter
+    this.camera = camera;
   }
 
-  render(state: MatchEngineState, _events: GameEvent[]): void {
-    const { ctx, canvas, scale } = this;
+  render(state: MatchEngineState, _events: GameEvent[], dt: number): void {
+    const { ctx, canvas } = this;
     const { skaters, ball, match, arena } = state;
 
-    // Clear
+    // Update particles
+    this.updateParticles(dt);
+
+    // Clear with sky color
     ctx.fillStyle = PALETTE.sky;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Center camera on human skater
-    const human = skaters.find(s => s.isHuman);
-    const camX = human ? human.pos.x : 0;
-    const camY = human ? human.pos.y : 0;
+    // Camera transform
+    const camPos = this.camera.getPosition();
+    const offsetX = canvas.width / 2 - camPos.x * this.scale;
+    const offsetY = canvas.height / 2 + camPos.y * this.scale; // Flip Y
 
-    const offsetX = canvas.width / 2 - camX * scale;
-    const offsetY = canvas.height / 2 + camY * scale; // Flip Y for screen coords
-
-    // Draw arena floor
-    ctx.fillStyle = PALETTE.floor;
-    ctx.fillRect(
-      offsetX - arena.halfWidth * scale,
-      offsetY - arena.halfHeight * scale,
-      arena.width * scale,
-      arena.height * scale,
-    );
-
-    // Draw arena walls
-    ctx.strokeStyle = PALETTE.ink;
-    ctx.lineWidth = 4;
-    ctx.strokeRect(
-      offsetX - arena.halfWidth * scale,
-      offsetY - arena.halfHeight * scale,
-      arena.width * scale,
-      arena.height * scale,
-    );
+    // Draw arena floor with subtle gradient
+    this.drawArenaFloor(arena, offsetX, offsetY);
 
     // Draw zones
-    this.drawZone(arena.riotZone, PALETTE.riotPink, offsetX, offsetY, scale);
-    this.drawZone(arena.blitzZone, PALETTE.blitzLime, offsetX, offsetY, scale);
+    this.drawZone(arena.riotZone, PALETTE.riotPink, offsetX, offsetY);
+    this.drawZone(arena.blitzZone, PALETTE.blitzLime, offsetX, offsetY);
 
-    // Draw ball
-    this.drawBall(ball, offsetX, offsetY, scale);
+    // Draw arena walls with cel-shade outline
+    this.drawWalls(arena, offsetX, offsetY);
 
-    // Draw skaters
-    for (const skater of skaters) {
-      this.drawSkater(skater, offsetX, offsetY, scale);
+    // Draw ball trail if moving fast
+    if (length(ball.vel) > 5) {
+      this.drawBallTrail(ball, offsetX, offsetY);
     }
 
-    // Draw HUD
-    this.drawHUD(match);
+    // Draw ball
+    this.drawBall(ball, offsetX, offsetY);
+
+    // Draw skaters (sorted by y for depth)
+    const sortedSkaters = [...skaters].sort((a, b) => a.pos.y - b.pos.y);
+    for (const skater of sortedSkaters) {
+      this.drawSkater(skater, offsetX, offsetY);
+    }
+
+    // Draw particles
+    this.drawParticles(offsetX, offsetY);
+
+    // Draw HUD (screen space, no camera transform)
+    this.drawHUD(match, state);
   }
 
-  private drawZone(zone: { x: number; y: number }, color: string, offsetX: number, offsetY: number, scale: number): void {
+  private drawArenaFloor(arena: MatchEngineState['arena'], offsetX: number, offsetY: number): void {
     const { ctx } = this;
-    ctx.fillStyle = color;
+    const x = offsetX - arena.halfWidth * this.scale;
+    const y = offsetY - arena.halfHeight * this.scale;
+    const w = arena.width * this.scale;
+    const h = arena.height * this.scale;
+
+    // Floor with subtle radial gradient
+    const gradient = ctx.createRadialGradient(
+      offsetX, offsetY, 0,
+      offsetX, offsetY, Math.max(w, h) / 2,
+    );
+    gradient.addColorStop(0, '#3a3a42');
+    gradient.addColorStop(1, PALETTE.floor);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(x, y, w, h);
+
+    // Center line
+    ctx.strokeStyle = PALETTE.chalk;
+    ctx.lineWidth = 2;
     ctx.globalAlpha = 0.3;
     ctx.beginPath();
-    ctx.arc(
-      offsetX + zone.x * scale,
-      offsetY - zone.y * scale,
-      6 * scale,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
+    ctx.moveTo(offsetX - arena.halfWidth * this.scale, offsetY);
+    ctx.lineTo(offsetX + arena.halfWidth * this.scale, offsetY);
+    ctx.stroke();
     ctx.globalAlpha = 1;
-  }
 
-  private drawBall(ball: BallState, offsetX: number, offsetY: number, scale: number): void {
-    const { ctx } = this;
-    ctx.fillStyle = PALETTE.ball;
+    // Center circle
     ctx.beginPath();
-    ctx.arc(
-      offsetX + ball.pos.x * scale,
-      offsetY - ball.pos.y * scale,
-      0.25 * scale,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
-    ctx.strokeStyle = PALETTE.ink;
-    ctx.lineWidth = 2;
+    ctx.arc(offsetX, offsetY, 3 * this.scale, 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  private drawSkater(skater: SkaterState, offsetX: number, offsetY: number, scale: number): void {
+  private drawZone(zone: { x: number; y: number }, color: string, offsetX: number, offsetY: number): void {
     const { ctx } = this;
-    const x = offsetX + skater.pos.x * scale;
-    const y = offsetY - skater.pos.y * scale;
-    const radius = 0.5 * scale;
+    const x = offsetX + zone.x * this.scale;
+    const y = offsetY - zone.y * this.scale;
+    const radius = 6 * this.scale;
 
-    // Body
-    ctx.fillStyle = skater.team === 0 ? PALETTE.riotPink : PALETTE.blitzLime;
+    // Zone fill with gradient
+    const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    gradient.addColorStop(0, color);
+    gradient.addColorStop(1, color + '00');
+    ctx.fillStyle = gradient;
+    ctx.globalAlpha = 0.4;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Zone outline
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.globalAlpha = 0.6;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  private drawWalls(arena: MatchEngineState['arena'], offsetX: number, offsetY: number): void {
+    const { ctx } = this;
+    const x = offsetX - arena.halfWidth * this.scale;
+    const y = offsetY - arena.halfHeight * this.scale;
+    const w = arena.width * this.scale;
+    const h = arena.height * this.scale;
+
+    // Outer wall (thick)
+    ctx.strokeStyle = PALETTE.ink;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(x, y, w, h);
+
+    // Inner wall highlight
+    ctx.strokeStyle = PALETTE.chalk;
+    ctx.lineWidth = 2;
+    ctx.globalAlpha = 0.3;
+    ctx.strokeRect(x + 3, y + 3, w - 6, h - 6);
+    ctx.globalAlpha = 1;
+  }
+
+  private drawBall(ball: BallState, offsetX: number, offsetY: number): void {
+    const { ctx } = this;
+    const x = offsetX + ball.pos.x * this.scale;
+    const y = offsetY - ball.pos.y * this.scale;
+    const radius = 0.25 * this.scale;
+
+    // Ball glow
+    const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius * 2);
+    gradient.addColorStop(0, PALETTE.ball);
+    gradient.addColorStop(1, PALETTE.ball + '00');
+    ctx.fillStyle = gradient;
+    ctx.beginPath();
+    ctx.arc(x, y, radius * 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Ball body
+    ctx.fillStyle = PALETTE.ball;
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fill();
 
-    // Outline
+    // Ball outline
     ctx.strokeStyle = PALETTE.ink;
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Human indicator
+    // Ball highlight
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.6;
+    ctx.beginPath();
+    ctx.arc(x - radius * 0.3, y - radius * 0.3, radius * 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  private drawBallTrail(ball: BallState, offsetX: number, offsetY: number): void {
+    const { ctx } = this;
+    const speed = length(ball.vel);
+    const trailLength = Math.min(speed * 0.1, 2); // Max 2 meters trail
+
+    if (trailLength < 0.1) return;
+
+    const dir = { x: ball.vel.x / speed, y: ball.vel.y / speed };
+    const trailEnd = {
+      x: ball.pos.x - dir.x * trailLength,
+      y: ball.pos.y - dir.y * trailLength,
+    };
+
+    ctx.strokeStyle = PALETTE.ball;
+    ctx.lineWidth = 3;
+    ctx.globalAlpha = 0.3;
+    ctx.beginPath();
+    ctx.moveTo(offsetX + ball.pos.x * this.scale, offsetY - ball.pos.y * this.scale);
+    ctx.lineTo(offsetX + trailEnd.x * this.scale, offsetY - trailEnd.y * this.scale);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  private drawSkater(skater: SkaterState, offsetX: number, offsetY: number): void {
+    const { ctx } = this;
+    const x = offsetX + skater.pos.x * this.scale;
+    const y = offsetY - skater.pos.y * this.scale;
+    const radius = 0.5 * this.scale;
+
+    // Shadow
+    ctx.fillStyle = '#000000';
+    ctx.globalAlpha = 0.2;
+    ctx.beginPath();
+    ctx.ellipse(x, y + radius * 0.3, radius * 0.8, radius * 0.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Body with team color
+    const bodyColor = skater.team === 0 ? PALETTE.riotPink : PALETTE.blitzLime;
+    ctx.fillStyle = bodyColor;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cel-shade outline (thick)
+    ctx.strokeStyle = PALETTE.ink;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Team indicator (helmet stripe for Riot, star for Blitz)
+    this.drawTeamIndicator(skater, x, y, radius);
+
+    // Human indicator (glowing ring)
     if (skater.isHuman) {
       ctx.strokeStyle = PALETTE.chalk;
       ctx.lineWidth = 3;
+      ctx.globalAlpha = 0.8;
       ctx.beginPath();
-      ctx.arc(x, y, radius + 4, 0, Math.PI * 2);
+      ctx.arc(x, y, radius + 5, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.globalAlpha = 1;
     }
 
-    // Ball carrier indicator
+    // Ball carrier indicator (pulsing ring)
     if (skater.hasBall) {
-      ctx.fillStyle = PALETTE.ball;
+      const pulse = Math.sin(Date.now() * 0.01) * 0.2 + 0.8;
+      ctx.strokeStyle = PALETTE.ball;
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = pulse;
       ctx.beginPath();
-      ctx.arc(x, y - radius - 5, 4, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.arc(x, y, radius + 8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
     }
 
-    // Stunned indicator
+    // Guard indicator (shield icon)
+    if (skater.guardActive && skater.hasBall) {
+      ctx.fillStyle = '#FFD700';
+      ctx.globalAlpha = 0.7;
+      ctx.beginPath();
+      ctx.arc(x, y - radius - 8, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // Stunned indicator (X marks)
     if (skater.stunned > 0) {
       ctx.strokeStyle = '#FF0000';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(x - radius, y - radius);
       ctx.lineTo(x + radius, y + radius);
@@ -145,40 +282,296 @@ export class Renderer {
       ctx.lineTo(x - radius, y + radius);
       ctx.stroke();
     }
+
+    // Evade indicator (motion blur lines)
+    if (skater.evadeTimer > 0) {
+      ctx.strokeStyle = PALETTE.chalk;
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.5;
+      for (let i = 0; i < 3; i++) {
+        const angle = (skater.heading - Math.PI / 4 + i * Math.PI / 4);
+        const startDist = radius + 5;
+        const endDist = radius + 15;
+        ctx.beginPath();
+        ctx.moveTo(
+          x + Math.cos(angle) * startDist,
+          y + Math.sin(angle) * startDist,
+        );
+        ctx.lineTo(
+          x + Math.cos(angle) * endDist,
+          y + Math.sin(angle) * endDist,
+        );
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
   }
 
-  private drawHUD(match: MatchEngineState['match']): void {
+  private drawTeamIndicator(skater: SkaterState, x: number, y: number, radius: number): void {
+    const { ctx } = this;
+
+    if (skater.team === 0) {
+      // Riot: helmet stripe
+      ctx.strokeStyle = PALETTE.riotDeep;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x - radius * 0.6, y - radius * 0.3);
+      ctx.lineTo(x + radius * 0.6, y - radius * 0.3);
+      ctx.stroke();
+    } else {
+      // Blitz: star
+      ctx.fillStyle = PALETTE.blitzDeep;
+      ctx.beginPath();
+      const spikes = 5;
+      const outerRadius = radius * 0.4;
+      const innerRadius = radius * 0.2;
+      for (let i = 0; i < spikes * 2; i++) {
+        const r = i % 2 === 0 ? outerRadius : innerRadius;
+        const angle = (i * Math.PI) / spikes - Math.PI / 2;
+        const px = x + Math.cos(angle) * r;
+        const py = y + Math.sin(angle) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  private drawHUD(match: MatchState, state: MatchEngineState): void {
     const { ctx, canvas } = this;
     const { score, clock, phase } = match;
 
-    // Score plate
+    // Score plate (top center)
+    const plateWidth = 200;
+    const plateHeight = 60;
+    const plateX = canvas.width / 2 - plateWidth / 2;
+    const plateY = 10;
+
     ctx.fillStyle = PALETTE.ink;
-    ctx.globalAlpha = 0.8;
-    ctx.fillRect(canvas.width / 2 - 100, 10, 200, 50);
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(plateX, plateY, plateWidth, plateHeight);
     ctx.globalAlpha = 1;
 
+    // Score
     ctx.fillStyle = PALETTE.chalk;
-    ctx.font = 'bold 24px monospace';
+    ctx.font = 'bold 28px monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`${score[0]} - ${score[1]}`, canvas.width / 2, 35);
+    ctx.fillText(`${score[0]} - ${score[1]}`, canvas.width / 2, plateY + 25);
 
     // Clock
-    ctx.font = '16px monospace';
+    ctx.font = '18px monospace';
     const minutes = Math.floor(clock / 60);
     const seconds = Math.floor(clock % 60);
-    ctx.fillText(`${minutes}:${seconds.toString().padStart(2, '0')}`, canvas.width / 2, 55);
+    ctx.fillText(`${minutes}:${seconds.toString().padStart(2, '0')}`, canvas.width / 2, plateY + 48);
 
-    // Phase indicator
+    // Hold bar (right side, only when holding)
+    if (state.hold.team !== null && state.hold.timer > 0) {
+      this.drawHoldBar(state.hold.timer, state.hold.team);
+    }
+
+    // Boost meter (bottom center)
+    const human = state.skaters.find(s => s.isHuman);
+    if (human) {
+      this.drawBoostMeter(human.boostFuel);
+    }
+
+    // Minimap (bottom right)
+    this.drawMinimap(state);
+
+    // Role name (bottom left)
+    if (human) {
+      this.drawRoleName(human.role);
+    }
+
+    // Phase banners
     if (phase === 'kickoff') {
-      ctx.fillStyle = PALETTE.chalk;
-      ctx.font = 'bold 32px monospace';
-      ctx.fillText('KICKOFF', canvas.width / 2, canvas.height / 2);
+      this.drawBanner('KICKOFF', PALETTE.chalk);
+    } else if (phase === 'goal_pause') {
+      this.drawBanner('GOAL!', PALETTE.ball);
+    } else if (phase === 'overtime') {
+      this.drawBanner('OVERTIME', '#FFD700');
     } else if (phase === 'finished') {
-      ctx.fillStyle = PALETTE.chalk;
-      ctx.font = 'bold 32px monospace';
       const winner = match.winner === 0 ? 'RIOT WINS' : match.winner === 1 ? 'BLITZ WINS' : 'DRAW';
-      ctx.fillText(winner, canvas.width / 2, canvas.height / 2);
+      const color = match.winner === 0 ? PALETTE.riotPink : match.winner === 1 ? PALETTE.blitzLime : PALETTE.chalk;
+      this.drawBanner(winner, color);
     }
   }
+
+  private drawHoldBar(timer: number, team: 0 | 1): void {
+    const { ctx, canvas } = this;
+    const barWidth = 20;
+    const barHeight = 200;
+    const x = canvas.width - 50;
+    const y = canvas.height / 2 - barHeight / 2;
+
+    // Background
+    ctx.fillStyle = PALETTE.ink;
+    ctx.globalAlpha = 0.7;
+    ctx.fillRect(x, y, barWidth, barHeight);
+    ctx.globalAlpha = 1;
+
+    // Fill (from bottom)
+    const fillHeight = (timer / 2.5) * barHeight; // 2.5s to score
+    const fillColor = team === 0 ? PALETTE.riotPink : PALETTE.blitzLime;
+    ctx.fillStyle = fillColor;
+    ctx.fillRect(x, y + barHeight - fillHeight, barWidth, fillHeight);
+
+    // Outline
+    ctx.strokeStyle = PALETTE.chalk;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, barWidth, barHeight);
+  }
+
+  private drawBoostMeter(fuel: number): void {
+    const { ctx, canvas } = this;
+    const meterWidth = 150;
+    const meterHeight = 15;
+    const x = canvas.width / 2 - meterWidth / 2;
+    const y = canvas.height - 40;
+
+    // Background
+    ctx.fillStyle = PALETTE.ink;
+    ctx.globalAlpha = 0.7;
+    ctx.fillRect(x, y, meterWidth, meterHeight);
+    ctx.globalAlpha = 1;
+
+    // Fill
+    const fillWidth = (fuel / 3) * meterWidth; // Max 3 seconds
+    ctx.fillStyle = '#00AAFF';
+    ctx.fillRect(x, y, fillWidth, meterHeight);
+
+    // Outline
+    ctx.strokeStyle = PALETTE.chalk;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, meterWidth, meterHeight);
+
+    // Label
+    ctx.fillStyle = PALETTE.chalk;
+    ctx.font = '12px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('BOOST', canvas.width / 2, y - 10);
+  }
+
+  private drawMinimap(state: MatchEngineState): void {
+    const { ctx, canvas } = this;
+    const { arena, skaters, ball } = state;
+    const mapSize = 120;
+    const x = canvas.width - mapSize - 20;
+    const y = canvas.height - mapSize - 20;
+
+    // Background
+    ctx.fillStyle = PALETTE.ink;
+    ctx.globalAlpha = 0.7;
+    ctx.fillRect(x, y, mapSize, mapSize);
+    ctx.globalAlpha = 1;
+
+    // Arena outline
+    ctx.strokeStyle = PALETTE.chalk;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x, y, mapSize, mapSize);
+
+    // Scale factor
+    const scaleX = mapSize / arena.width;
+    const scaleY = mapSize / arena.height;
+
+    // Draw skaters
+    for (const skater of skaters) {
+      const sx = x + (skater.pos.x + arena.halfWidth) * scaleX;
+      const sy = y + (arena.halfHeight - skater.pos.y) * scaleY;
+      ctx.fillStyle = skater.team === 0 ? PALETTE.riotPink : PALETTE.blitzLime;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Human indicator
+      if (skater.isHuman) {
+        ctx.strokeStyle = PALETTE.chalk;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // Draw ball
+    const bx = x + (ball.pos.x + arena.halfWidth) * scaleX;
+    const by = y + (arena.halfHeight - ball.pos.y) * scaleY;
+    ctx.fillStyle = PALETTE.ball;
+    ctx.beginPath();
+    ctx.arc(bx, by, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  private drawRoleName(role: string): void {
+    const { ctx, canvas } = this;
+    ctx.fillStyle = PALETTE.chalk;
+    ctx.font = 'bold 16px monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(role.toUpperCase(), 20, canvas.height - 20);
+  }
+
+  private drawBanner(text: string, color: string): void {
+    const { ctx, canvas } = this;
+    ctx.fillStyle = color;
+    ctx.font = 'bold 48px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+  }
+
+  // Particle system for effects
+  private updateParticles(dt: number): void {
+    this.particles = this.particles.filter(p => {
+      p.life -= dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 200 * dt; // Gravity
+      return p.life > 0;
+    });
+  }
+
+  private drawParticles(offsetX: number, offsetY: number): void {
+    const { ctx } = this;
+    for (const p of this.particles) {
+      ctx.fillStyle = p.color;
+      ctx.globalAlpha = p.life / p.maxLife;
+      ctx.beginPath();
+      ctx.arc(offsetX + p.x * this.scale, offsetY - p.y * this.scale, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** Spawn particles at a world position. */
+  spawnParticles(pos: { x: number; y: number }, color: string, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 50 + Math.random() * 100;
+      this.particles.push({
+        x: pos.x,
+        y: pos.y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: 0.5 + Math.random() * 0.5,
+        maxLife: 1,
+        size: 2 + Math.random() * 3,
+        color,
+      });
+    }
+  }
+}
+
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  color: string;
 }

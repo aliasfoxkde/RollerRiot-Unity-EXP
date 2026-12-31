@@ -6,7 +6,8 @@ import { resolvePush, resolveCollision, updateCooldowns } from './collision';
 import { updateBall, tryPass } from './ball';
 import { createMatchState, updateMatch, scoreGoal } from './match';
 import { createHoldState, updateHold, type HoldState } from './scoring';
-import { vec2, add, scale } from './math';
+import { vec2, add, scale, normalize, sub } from './math';
+import { Rng } from './rng';
 
 export interface MatchEngineState {
   skaters: SkaterState[];
@@ -20,9 +21,11 @@ export class MatchEngine {
   private config: SimConfig;
   private state: MatchEngineState;
   private events: GameEvent[] = [];
+  private rng: Rng;
 
-  constructor(_seed: number, configOverrides?: Partial<SimConfig>) {
+  constructor(seed: number, configOverrides?: Partial<SimConfig>) {
     this.config = { ...DEFAULT_CONFIG, ...configOverrides };
+    this.rng = new Rng(seed);
     this.state = this.createInitialState();
   }
 
@@ -157,7 +160,8 @@ export class MatchEngine {
       }
     }
 
-    // Resolve pushes
+    // Resolve pushes (with guard mechanics)
+    let ballState = ball;
     for (let i = 0; i < resolvedSkaters.length; i++) {
       const attacker = resolvedSkaters[i]!;
       const opponents = resolvedSkaters.filter(s => s.team !== attacker.team);
@@ -169,14 +173,38 @@ export class MatchEngine {
           return s;
         });
         this.events.push(pushResult.event);
+
+        // Emit guard break event
+        if (pushResult.guardBroken) {
+          this.events.push({ type: 'guardBreak', id: pushResult.victim.id });
+        }
+
+        // Handle ball knock-loose
+        if (pushResult.ballLoose && ballState.carrier === pushResult.victim.id) {
+          const victim = pushResult.victim;
+          const baseDir = normalize(sub(victim.pos, attacker.pos));
+          // Add slight random spread using seeded RNG for determinism
+          const spread = (this.rng.next() - 0.5) * 0.5;
+          const angle = Math.atan2(baseDir.y, baseDir.x) + spread;
+          const knockDir = { x: Math.cos(angle), y: Math.sin(angle) };
+          const knockVel = scale(knockDir, this.config.passSpeed * 0.3);
+          ballState = {
+            ...ballState,
+            carrier: null,
+            passTarget: null,
+            vel: knockVel,
+            dropTimer: this.config.passDropTime,
+          };
+          this.events.push({ type: 'ballLoose', id: victim.id });
+        }
       }
     }
 
     // Handle pass command
-    let updatedBall = ball;
+    let updatedBall = ballState;
     for (const skater of resolvedSkaters) {
       const command = skater.isHuman ? humanCommand : aiCommands[skater.id] || this.defaultCommand();
-      if (command.pass && ball.carrier === skater.id) {
+      if (command.pass && ballState.carrier === skater.id) {
         const passResult = tryPass(skater, updatedBall, resolvedSkaters, this.config);
         updatedBall = passResult.ball;
         if (passResult.event) {
@@ -185,13 +213,25 @@ export class MatchEngine {
       }
     }
 
-    // Update ball
+    // Update ball (pickup, intercept, friction)
     const ballResult = updateBall(updatedBall, resolvedSkaters, dt, this.config);
     this.state.ball = ballResult.ball;
     this.events.push(...ballResult.events);
 
+    // Sync hasBall flags and grant pickup immunity
+    const pickupEvents = ballResult.events.filter(e => e.type === 'pickup' && e.id >= 0);
+    this.state.skaters = resolvedSkaters.map(s => {
+      const justPickedUp = pickupEvents.some(e => e.type === 'pickup' && e.id === s.id);
+      return {
+        ...s,
+        hasBall: this.state.ball.carrier === s.id,
+        // Gaining the ball gives 0.6s immunity (evade)
+        evadeTimer: justPickedUp ? Math.max(s.evadeTimer, 0.6) : s.evadeTimer,
+      };
+    });
+
     // Update hold and check for goals
-    const holdResult = updateHold(hold, this.state.ball, resolvedSkaters, arena, this.config);
+    const holdResult = updateHold(hold, this.state.ball, this.state.skaters, arena, this.config);
     this.state.hold = holdResult.hold;
 
     if (holdResult.goalTeam !== null) {
@@ -209,8 +249,6 @@ export class MatchEngine {
         dropTimer: 0,
       };
       this.state.hold = createHoldState();
-    } else {
-      this.state.skaters = resolvedSkaters;
     }
 
     return this.getEvents();
