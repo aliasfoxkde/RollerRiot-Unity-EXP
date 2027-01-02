@@ -100,22 +100,24 @@ function main(): void {
   function gameLoop(currentTime: number): void {
     const deltaTime = currentTime - lastTime;
     lastTime = currentTime;
+    const dt = deltaTime / 1000;
 
     if (gamePhase === 'start') {
+      renderer.render(engine.getState(), [], dt, gamePhase);
       requestAnimationFrame(gameLoop);
       return;
     }
 
     if (gamePhase === 'paused') {
       if (input.isJustPressed(' ') || input.isJustPressed('enter')) gamePhase = 'playing';
-      renderer.render(engine.getState(), [], deltaTime / 1000);
+      renderer.render(engine.getState(), [], dt, gamePhase);
       requestAnimationFrame(gameLoop);
       return;
     }
 
     if (gamePhase === 'ended') {
       if (input.isJustPressed(' ') || input.isJustPressed('enter')) restartGame();
-      renderer.render(engine.getState(), [], deltaTime / 1000);
+      renderer.render(engine.getState(), [], dt, gamePhase);
       requestAnimationFrame(gameLoop);
       return;
     }
@@ -136,7 +138,7 @@ function main(): void {
       accumulator -= tickInterval;
     }
 
-    renderer.render(engine.getState(), [], deltaTime / 1000);
+    renderer.render(engine.getState(), [], dt, gamePhase);
     requestAnimationFrame(gameLoop);
   }
 

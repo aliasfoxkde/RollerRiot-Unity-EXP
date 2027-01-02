@@ -314,7 +314,12 @@ export class Renderer3D {
     this.camera.updateProjectionMatrix();
   }
 
-  render(state: MatchEngineState, _events: GameEvent[], dt: number): void {
+  render(
+    state: MatchEngineState,
+    _events: GameEvent[],
+    dt: number,
+    gamePhase: 'start' | 'playing' | 'paused' | 'ended' = 'playing'
+  ): void {
     this.time += dt;
 
     // Skaters
@@ -368,7 +373,7 @@ export class Renderer3D {
     }
 
     this.renderer.render(this.scene, this.camera);
-    drawHud(this.hudCtx, this.hudCtx.canvas, state, this.time);
+    drawHud(this.hudCtx, this.hudCtx.canvas, state, this.time, gamePhase);
   }
 }
 
