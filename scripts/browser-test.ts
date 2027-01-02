@@ -54,7 +54,7 @@ async function runTests(): Promise<void> {
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${outDir}/test-01-start-screen.png` });
   const startScreenText = await page.evaluate(() => {
-    const c = document.getElementById('game') as HTMLCanvasElement;
+    const c = document.getElementById('hud') as HTMLCanvasElement;
     const ctx = c.getContext('2d')!;
     // Sample center region for title text
     const data = ctx.getImageData(400, 200, 480, 100).data;
@@ -76,7 +76,7 @@ async function runTests(): Promise<void> {
   await page.screenshot({ path: `${outDir}/test-02-game-started.png` });
   
   const gameStarted = await page.evaluate(() => {
-    const c = document.getElementById('game') as HTMLCanvasElement;
+    const c = document.getElementById('hud') as HTMLCanvasElement;
     const ctx = c.getContext('2d')!;
     // Check for arena floor (dark gray)
     const data = ctx.getImageData(600, 300, 80, 80).data;
@@ -91,19 +91,20 @@ async function runTests(): Promise<void> {
     `Found ${gameStarted.darkPixels} dark pixels (arena floor)`,
     `${outDir}/test-02-game-started.png`);
 
-  // Test 5: Game animates (clock changes)
+  // Test 5: Game animates (clock changes) — wait out the 3s kickoff freeze first
+  await page.waitForTimeout(3500);
   const clock1 = await page.evaluate(() => {
-    const c = document.getElementById('game') as HTMLCanvasElement;
+    const c = document.getElementById('hud') as HTMLCanvasElement;
     const ctx = c.getContext('2d')!;
-    // Sample clock region (top center, below score)
-    const data = ctx.getImageData(600, 45, 80, 20).data;
+    // Sample clock region (top center, below score digits)
+    const data = ctx.getImageData(560, 52, 160, 20).data;
     return Array.from(data).join(',');
   });
   await page.waitForTimeout(1000);
   const clock2 = await page.evaluate(() => {
-    const c = document.getElementById('game') as HTMLCanvasElement;
+    const c = document.getElementById('hud') as HTMLCanvasElement;
     const ctx = c.getContext('2d')!;
-    const data = ctx.getImageData(600, 45, 80, 20).data;
+    const data = ctx.getImageData(560, 52, 160, 20).data;
     return Array.from(data).join(',');
   });
   log('Game animates (clock ticking)', clock1 !== clock2, clock1 !== clock2 ? 'Clock changing' : 'Clock static');
@@ -111,7 +112,7 @@ async function runTests(): Promise<void> {
   // Test 6: HUD elements visible
   await page.screenshot({ path: `${outDir}/test-03-hud.png` });
   const hudVisible = await page.evaluate(() => {
-    const c = document.getElementById('game') as HTMLCanvasElement;
+    const c = document.getElementById('hud') as HTMLCanvasElement;
     const ctx = c.getContext('2d')!;
     // Check top center for score plate (dark background)
     const scoreData = ctx.getImageData(540, 10, 200, 60).data;
@@ -134,7 +135,7 @@ async function runTests(): Promise<void> {
 
   // Test 7: Minimap visible
   const minimapVisible = await page.evaluate(() => {
-    const c = document.getElementById('game') as HTMLCanvasElement;
+    const c = document.getElementById('hud') as HTMLCanvasElement;
     const ctx = c.getContext('2d')!;
     // Check bottom right for minimap (dark background with colored dots)
     const mapData = ctx.getImageData(1140, 580, 120, 120).data;
@@ -156,7 +157,7 @@ async function runTests(): Promise<void> {
   await page.screenshot({ path: `${outDir}/test-04-gameplay-15s.png` });
   
   const gameplayState = await page.evaluate(() => {
-    const c = document.getElementById('game') as HTMLCanvasElement;
+    const c = document.getElementById('hud') as HTMLCanvasElement;
     const ctx = c.getContext('2d')!;
     // Check score plate for non-zero score
     const scoreData = ctx.getImageData(540, 10, 200, 60).data;
@@ -165,16 +166,16 @@ async function runTests(): Promise<void> {
       const r = scoreData[i], g = scoreData[i + 1], b = scoreData[i + 2];
       if (r > 200 && g > 200 && b > 200) whitePixels++; // White score text
     }
-    // Check for skaters (colored circles)
-    const arenaData = ctx.getImageData(450, 100, 380, 520).data;
-    let pinkSkaters = 0;
-    let limeSkaters = 0;
-    for (let i = 0; i < arenaData.length; i += 4) {
-      const r = arenaData[i], g = arenaData[i + 1], b = arenaData[i + 2];
-      if (r > 200 && g < 100 && b > 100) pinkSkaters++; // Riot pink #FF2E91
-      if (g > 200 && r > 150 && b < 100) limeSkaters++; // Blitz lime #B7F52B
-    }
-    return { whitePixels, pinkSkaters, limeSkaters };
+  // Skaters are 3D meshes on the WebGL canvas; verify via the minimap dots instead
+  const mapData = ctx.getImageData(1140, 520, 120, 180).data;
+  let pinkSkaters = 0;
+  let limeSkaters = 0;
+  for (let i = 0; i < mapData.length; i += 4) {
+    const r = mapData[i], g = mapData[i + 1], b = mapData[i + 2];
+    if (r > 200 && g < 100 && b > 100) pinkSkaters++; // Riot pink #FF2E91
+    if (g > 200 && r > 150 && b < 100) limeSkaters++; // Blitz lime #B7F52B
+  }
+  return { whitePixels, pinkSkaters, limeSkaters };
   });
   log('Gameplay active (skaters visible)', gameplayState.pinkSkaters > 100 && gameplayState.limeSkaters > 10,
     `Pink skaters: ${gameplayState.pinkSkaters}px, Lime skaters: ${gameplayState.limeSkaters}px`,
